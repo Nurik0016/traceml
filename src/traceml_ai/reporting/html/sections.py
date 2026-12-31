@@ -17,6 +17,7 @@ from .svg import memory_bars, phase_bar
 from .textutils import esc, fmt_value, metric_label
 
 _SECTION_ORDER = ("step_time", "step_memory", "system", "process")
+_WATCH_SECTION_ORDER = ("system", "process")
 _TITLES = {
     "step_time": "Step time",
     "step_memory": "Step memory",
@@ -168,11 +169,23 @@ def _section_card(
     )
 
 
+def _is_watch_profile(payload: Dict[str, Any]) -> bool:
+    run_context = payload.get("run_context")
+    if not isinstance(run_context, dict):
+        return False
+    run = run_context.get("run")
+    if not isinstance(run, dict):
+        return False
+    return str(run.get("profile") or "").strip().lower() == "watch"
+
+
 def render_sections(payload: Dict[str, Any]) -> str:
-    """Render the four section cards in their fixed display order."""
+    """Render the section cards in their fixed display order."""
+    order = (
+        _WATCH_SECTION_ORDER if _is_watch_profile(payload) else _SECTION_ORDER
+    )
     return "".join(
-        _section_card(name, payload.get(name) or {}, payload)
-        for name in _SECTION_ORDER
+        _section_card(name, payload.get(name) or {}, payload) for name in order
     )
 
 

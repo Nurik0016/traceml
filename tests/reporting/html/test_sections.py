@@ -153,3 +153,33 @@ def test_section_subtitle_uses_plural_for_two_nodes(
     )
     out = render_sections(make_payload(system=system))
     assert '<div class="sub">2 nodes</div>' in out
+
+
+def test_watch_summary_shows_system_and_process_only(make_payload) -> None:
+    payload = make_payload(step_time={}, step_memory={})
+    payload["run_context"] = {"run": {"profile": "watch"}}
+    out = render_sections(payload)
+    assert "<h3>System</h3>" in out
+    assert "<h3>Process</h3>" in out
+    assert "<h3>Step time</h3>" not in out
+    assert "<h3>Step memory</h3>" not in out
+
+
+def test_run_summary_without_step_data_shows_all_four_cards(
+    make_payload,
+) -> None:
+    payload = make_payload(step_time={}, step_memory={})
+    payload["run_context"] = {"run": {"profile": "run"}}
+    out = render_sections(payload)
+    for title in ("Step time", "Step memory", "System", "Process"):
+        assert f"<h3>{title}</h3>" in out
+
+
+def test_summary_without_profile_field_shows_all_four_cards(
+    make_payload,
+) -> None:
+    payload = make_payload(step_time={}, step_memory={})
+    payload.pop("run_context", None)
+    out = render_sections(payload)
+    for title in ("Step time", "Step memory", "System", "Process"):
+        assert f"<h3>{title}</h3>" in out
