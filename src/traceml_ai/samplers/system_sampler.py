@@ -69,6 +69,8 @@ class SystemSampler(BaseSampler):
     - Ordering of GPU metrics is stable (index == GPU id)
     """
 
+    _cpu_warmed_up: bool = False
+
     def __init__(self) -> None:
         super().__init__(
             sampler_name="SystemSampler",
@@ -92,12 +94,13 @@ class SystemSampler(BaseSampler):
         """
         Prepare CPU sampling via psutil.
 
-        psutil.cpu_percent() requires an initial warm-up call to avoid
-        blocking on the first real measurement.
+        The first ``_sample_cpu()`` call warms up ``psutil.cpu_percent()`` on
+        the sampling thread instead of here, because psutil tracks per-thread
+        CPU time baselines.
         """
+        self._cpu_warmed_up = False
         self.cpu_logical_core_count = 0
         try:
-            psutil.cpu_percent(interval=None)
             self.cpu_logical_core_count = psutil.cpu_count(logical=True)
         except Exception as e:
             self.logger.error(
@@ -140,12 +143,20 @@ class SystemSampler(BaseSampler):
     def _sample_cpu(self) -> Optional[float]:
         """
         Sample current CPU utilization.
+
+        The first successful call on the sampling thread establishes psutil's
+        baseline and returns ``None`` so the synthetic initial ``0.0`` is not
+        recorded as a measurement.
         """
         try:
-            return float(psutil.cpu_percent(interval=None))
+            value = float(psutil.cpu_percent(interval=None))
         except Exception as e:
             self.logger.error(f"[TraceML] CPU sampling failed: {e}")
             return None
+        if not self._cpu_warmed_up:
+            self._cpu_warmed_up = True
+            return None
+        return value
 
     def _sample_ram(self) -> Optional[float]:
         """

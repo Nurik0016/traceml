@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -131,3 +132,71 @@ def test_nullable_system_sample_round_trips_through_wire_schema() -> None:
     wire = sample.to_wire()
     assert "ts" not in wire
     assert SystemSample.from_wire(wire) == sample
+
+
+def test_first_cpu_sample_from_another_thread_is_none_not_zero(
+    monkeypatch,
+) -> None:
+    seen_threads: set[int] = set()
+    subsequent_values = iter([0.0, 37.5])
+
+    def fake_cpu_percent(interval=None):
+        tid = threading.get_ident()
+        if tid not in seen_threads:
+            seen_threads.add(tid)
+            return 0.0
+        return next(subsequent_values)
+
+    monkeypatch.setattr(system_module.psutil, "cpu_percent", fake_cpu_percent)
+    monkeypatch.setattr(
+        system_module.psutil, "cpu_count", lambda logical=True: 4
+    )
+    monkeypatch.setattr(
+        system_module.psutil,
+        "virtual_memory",
+        lambda: type("_Mem", (), {"total": 1024, "used": 512})(),
+    )
+    monkeypatch.setattr(system_module, "nvmlInit", lambda: None)
+    monkeypatch.setattr(system_module, "nvmlDeviceGetCount", lambda: 0)
+    monkeypatch.setattr(
+        system_module,
+        "write_system_manifest_if_missing",
+        lambda **kwargs: None,
+    )
+
+    sampler = SystemSampler()
+    recorded: list[dict] = []
+    sampler._add_record = recorded.append
+
+    def run_samples() -> None:
+        sampler.sample()
+        sampler.sample()
+        sampler.sample()
+
+    worker = threading.Thread(target=run_samples)
+    worker.start()
+    worker.join()
+
+    cpu_values = [SystemSample.from_wire(rec).cpu_percent for rec in recorded]
+    assert cpu_values == [None, 0.0, 37.5]
+
+
+def test_failed_first_cpu_sample_still_warms_up_on_first_success(
+    monkeypatch,
+) -> None:
+    calls = iter([RuntimeError("temporary"), 0.0, 42.0])
+
+    def fake_cpu_percent(interval=None):
+        nxt = next(calls)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
+
+    sampler = SystemSampler.__new__(SystemSampler)
+    sampler.logger = _Logger()
+    sampler._cpu_warmed_up = False
+    monkeypatch.setattr(system_module.psutil, "cpu_percent", fake_cpu_percent)
+
+    assert sampler._sample_cpu() is None
+    assert sampler._sample_cpu() is None
+    assert sampler._sample_cpu() == 42.0
